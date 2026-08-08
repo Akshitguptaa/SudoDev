@@ -1,6 +1,14 @@
 version: '3.8'
 
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: sudodev-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - sudodev-network
+
   backend:
     build:
       context: .
@@ -17,7 +25,31 @@ services:
       - PYTHONUNBUFFERED=1
       - SWEBENCH_CACHE_DIR=${PWD}/cache/swebench
       - PYTHONPATH=${PWD}
+      - REDIS_URL=redis://redis:6379/0
     command: uvicorn sudodev.server.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      - redis
+    networks:
+      - sudodev-network
+
+  celery-worker:
+    build:
+      context: .
+      dockerfile: containers/backend.Dockerfile
+    container_name: sudodev-celery-worker
+    volumes:
+      - ${PWD}:${PWD}
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: ${PWD}
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - PYTHONUNBUFFERED=1
+      - SWEBENCH_CACHE_DIR=${PWD}/cache/swebench
+      - PYTHONPATH=${PWD}
+      - REDIS_URL=redis://redis:6379/0
+    command: celery -A sudodev.server.celery_app worker --loglevel=info --concurrency=2
+    depends_on:
+      - redis
     networks:
       - sudodev-network
 

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import uuid
 import logging
@@ -6,8 +6,8 @@ import os
 from datetime import datetime
 
 from sudodev.server.models import AgentRunRequest, AgentRunResponse, AgentStatusResponse
-from sudodev.core.unified_agent import UnifiedAgent
 from sudodev.server.routes.ide import router as ide_router
+from sudodev.server.tasks import get_redis_client, save_run, get_run, run_agent_task
 
 swe_bench_dataset = None
 cache_manager = None
@@ -53,147 +53,6 @@ app.add_middleware(
 
 app.include_router(ide_router)
 
-agent_runs = {}
-
-def add_log(run_id: str, message: str, step: int = None):
-    """Add a log message to the agent run"""
-    if run_id in agent_runs:
-        agent_runs[run_id]["logs"].append(message)
-        if step is not None:
-            agent_runs[run_id]["current_step"] = step
-
-class LogCaptureHandler(logging.Handler):
-    """Custom logging handler to capture agent logs"""
-    def __init__(self, run_id: str):
-        super().__init__()
-        self.run_id = run_id
-        self.setLevel(logging.INFO)
-        formatter = logging.Formatter('%(message)s')
-        self.setFormatter(formatter)
-        
-    def emit(self, record):
-        try:
-            msg = self.format(record)
-            if msg.strip():
-                add_log(self.run_id, msg)
-        except Exception:
-            pass
-
-def run_agent(run_id: str, request: AgentRunRequest):
-    """Execute the real SudoDev agent"""
-    import time
-    from sudodev.core.improved_agent import ImprovedAgent
-    from sudodev.core.utils.logger import setup_logger
-    
-    agent_runs[run_id]["status"] = "running"
-    agent_runs[run_id]["message"] = "Preparing instance..."
-    
-    log_handler = LogCaptureHandler(run_id)
-    root_logger = logging.getLogger()
-    root_logger.addHandler(log_handler)
-    
-    try:
-        if request.mode == "swebench":
-            if not load_swebench():
-                raise RuntimeError("SWE-bench dataset is not available. Install 'datasets' package.")
-
-            add_log(run_id, f"[INIT] Loading issue {request.instance_id}...", 0)
-            issue = next(
-                (item for item in swe_bench_dataset if item["instance_id"] == request.instance_id),
-                None
-            )
-
-            if not issue:
-                raise FileNotFoundError(f"Instance {request.instance_id} not found in SWE-bench dataset")
-            
-            add_log(run_id, f"[CACHE] Checking cache for {request.instance_id}...", 0)
-            if not cache_manager.is_instance_cached(request.instance_id):
-                add_log(run_id, f"[CACHE] Instance not cached, downloading from SWE-bench...", 0)
-                agent_runs[run_id]["message"] = "Downloading instance environment..."
-                
-                if not cache_manager.download_instance(request.instance_id):
-                    raise Exception(f"Failed to download instance {request.instance_id}")
-                
-                add_log(run_id, f"[CACHE] Instance cached successfully ✓", 0)
-            else:
-                add_log(run_id, f"[CACHE] Using cached instance ✓", 0)
-
-            agent = UnifiedAgent(mode="swebench", issue_data=issue)
-
-        elif request.mode == "github":
-            add_log(run_id, f"[INIT] Processing GitHub repository...", 0)
-            add_log(run_id, f"[REPO] URL: {request.github_url}", 0)
-            add_log(run_id, f"[REPO] Branch: {request.branch}", 0)
-
-            if request.issue_url:
-                add_log(run_id, f"[ISSUE] Fetched from GitHub: {request.issue_url}", 0)
-            elif request.issue_number:
-                add_log(run_id, f"[ISSUE] Using GitHub issue #{request.issue_number}", 0)
-            else:
-                add_log(run_id, f"[ISSUE] Using manual description", 0)
-            
-            add_log(run_id, f"[BUILD] Building Docker image (this may take a few minutes)...", 0)
-            agent_runs[run_id]["message"] = "Cloning repository and building environment..."
-            
-            repo_name = request.github_url.split('/')[-1].replace('.git', '')
-            
-            agent = UnifiedAgent(
-                mode="github",
-                github_url=request.github_url,
-                branch=request.branch,
-                issue_description=request.issue_description,
-                repo_name=repo_name
-            )
-            
-            add_log(run_id, f"[BUILD] Docker image built successfully ✓", 0)
-
-        else:
-            raise ValueError(f"Unknown mode: {request.mode}")
-        
-        add_log(run_id, f"[AGENT] Starting analysis...", 1)
-        agent_runs[run_id]["message"] = "Agent is analyzing the issue..."
-        
-        success = agent.run()
-
-        patch = ""
-        if success:
-            patch = agent.get_patch()
-        agent_runs[run_id]["patch"] = patch
-        
-        if success:
-            add_log(run_id, "[COMPLETE] Fix generated successfully ✓", 5)
-            agent_runs[run_id]["status"] = "completed"
-            agent_runs[run_id]["message"] = "Fix generated successfully"
-        else:
-            add_log(run_id, "[ERROR] Agent could not generate a fix")
-            agent_runs[run_id]["status"] = "failed"
-            agent_runs[run_id]["message"] = "Agent could not resolve the issue"
-            
-    except FileNotFoundError as e:
-        error_msg = f"Instance not found: {str(e)}"
-        add_log(run_id, f"[ERROR] {error_msg}")
-        agent_runs[run_id]["status"] = "failed"
-        agent_runs[run_id]["message"] = error_msg
-
-    except ValueError as e:
-        error_msg = str(e)
-        add_log(run_id, f"[ERROR] {error_msg}")
-        agent_runs[run_id]["status"] = "failed"
-        agent_runs[run_id]["message"] = f"Validation error: {error_msg}"
-
-    except Exception as e:
-        error_msg = str(e)
-        add_log(run_id, f"[ERROR] {error_msg}")
-        agent_runs[run_id]["status"] = "failed"
-        agent_runs[run_id]["message"] = f"Error: {error_msg}"
-        
-        import traceback
-        traceback.print_exc()
-    finally:
-        root_logger.removeHandler(log_handler)
-
-
-
 @app.get("/")
 def root():
     swebench_available = swe_bench_dataset is not None
@@ -209,10 +68,12 @@ def root():
     }
 
 @app.post("/api/run")
-def start_run(request: AgentRunRequest, background_tasks: BackgroundTasks):
+def start_run(request: AgentRunRequest):
     run_id = str(uuid.uuid4())
+    r_client = get_redis_client()
     
-    agent_runs[run_id] = {
+    run_data = {
+        "run_id": run_id,
         "status": "pending",
         "mode": request.mode,
         "instance_id": request.instance_id if request.mode == "swebench" else None,
@@ -222,23 +83,29 @@ def start_run(request: AgentRunRequest, background_tasks: BackgroundTasks):
         "logs": [],
         "current_step": 0,
         "patch": "",
-        "message": "Initializing..."
+        "message": "Initializing background task..."
     }
     
-    background_tasks.add_task(run_agent, run_id, request)
+    save_run(r_client, run_id, run_data)
+    
+    # Dispatch task to Celery worker queue
+    req_dict = request.model_dump() if hasattr(request, "model_dump") else request.dict()
+    run_agent_task.delay(run_id, req_dict)
     
     return AgentRunResponse(
         run_id=run_id,
         status="pending",
-        message=f"Started {request.mode} mode agent run"
+        message=f"Started {request.mode} mode agent run via Celery worker"
     )
 
 @app.get("/api/status/{run_id}")
 def get_status(run_id: str):
-    if run_id not in agent_runs:
+    r_client = get_redis_client()
+    run = get_run(r_client, run_id)
+    
+    if not run:
         return {"error": "Run not found"}
     
-    run = agent_runs[run_id]
     return AgentStatusResponse(
         run_id=run_id,
         status=run["status"],
@@ -250,17 +117,21 @@ def get_status(run_id: str):
 
 @app.get("/api/runs")
 def list_runs():
-    return {
-        "runs": [
-            {
-                "run_id": run_id,
-                "mode": run["mode"],
-                "status": run["status"],
-                "created_at": run["created_at"]
-            }
-            for run_id, run in agent_runs.items()
-        ]
-    }
+    r_client = get_redis_client()
+    run_ids = r_client.smembers("sudodev:runs")
+    
+    runs_list = []
+    for rid in run_ids:
+        run = get_run(r_client, rid)
+        if run:
+            runs_list.append({
+                "run_id": rid,
+                "mode": run.get("mode"),
+                "status": run.get("status"),
+                "created_at": run.get("created_at")
+            })
+            
+    return {"runs": runs_list}
 
 @app.get("/api/cache/status")
 def cache_status():
