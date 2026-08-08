@@ -53,7 +53,8 @@ export default function Home() {
 
     const pollInterval = setInterval(async () => {
       try {
-        const statusResponse = await fetch(`http://localhost:8000/api/status/${runId}`);
+        const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+        const statusResponse = await fetch(`${apiBaseUrl}/api/status/${runId}`);
         const data = await statusResponse.json();
 
         if (data.error) {
@@ -161,7 +162,8 @@ export default function Home() {
       console.log("Sending request:", requestBody);
 
       // Call the backend API to start agent run
-      const response = await fetch("http://localhost:8000/api/run", {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const response = await fetch(`${apiBaseUrl}/api/run`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

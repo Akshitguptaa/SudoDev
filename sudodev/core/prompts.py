@@ -55,7 +55,8 @@ def detect_framework(issue_desc: str, repo_info: str = None, instance_id: str = 
 
 
 FRAMEWORK_TEMPLATES = {
-    'django': '''For Django projects, set up the environment first:
+    'django': '''IMPORTANT FOR DJANGO PROJECTS:
+You MUST configure settings and call `django.setup()` AT THE VERY TOP of the script BEFORE importing models or defining models!
 
 ```python
 import os
@@ -78,6 +79,7 @@ if not settings.configured:
     except Exception as e:
         print(f"Setup warning: {e}")
 
+# ALWAYS IMPORT MODELS AND DEFINE MODEL CLASSES AFTER django.setup()
 from django.db import models, connection
 
 print("Testing bug...")

@@ -32,14 +32,22 @@ class InstanceCacheManager:
     def is_instance_cached(self, instance_id: str) -> bool:
         marker = self.instances_dir / f"{instance_id}.cached"
         
-        if marker.exists():
-            logger.info(f"Instance {instance_id} found in cache (marker file)")
+        has_image = self._docker_image_exists(instance_id)
+        if marker.exists() and has_image:
+            logger.info(f"Instance {instance_id} found in cache (marker file & Docker image)")
             return True
         
-        if self._docker_image_exists(instance_id):
+        if has_image:
             marker.touch()
             logger.info(f"Instance {instance_id} found in cache (Docker image)")
             return True
+
+        if marker.exists() and not has_image:
+            logger.warning(f"Marker file exists for {instance_id} but Docker image is missing. Clearing orphan marker...")
+            try:
+                marker.unlink()
+            except Exception:
+                pass
         
         logger.info(f"Instance {instance_id} not in cache")
         return False
@@ -66,53 +74,35 @@ class InstanceCacheManager:
             return False
     
     def download_instance(self, instance_id: str) -> bool:
-        logger.info(f"Downloading instance {instance_id} from SWE-bench...")
+        logger.info(f"Downloading/building Docker image for instance {instance_id} from SWE-bench...")
         
         try:
-            with open(self.trigger_file, 'r') as f:
-                trigger = json.load(f)
+            import docker
+            from datasets import load_dataset
+            from swebench.harness.docker_build import build_instance_images
+
+            logger.info(f"Fetching issue data for {instance_id}...")
+            dataset = load_dataset("princeton-nlp/SWE-bench_Lite", split="test")
+            issue = next((item for item in dataset if item["instance_id"] == instance_id), None)
             
-            if not isinstance(trigger, list):
-                trigger = [trigger]
-            
-            trigger[0]["instance_id"] = instance_id
-            
-            with open(self.trigger_file, 'w') as f:
-                json.dump(trigger, f, indent=2)
-            
-            command = [
-                "python", "-m", "swebench.harness.run_evaluation",
-                "--dataset_name", "princeton-nlp/SWE-bench_Lite",
-                "--instance_ids", instance_id,
-                "--run_id", "build_check",
-                "--max_workers", "1",
-                "--predictions_path", str(self.trigger_file)
-            ]
-            
-            logger.info(f"Running: {' '.join(command)}")
-            
-            process = subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                universal_newlines=True
-            )
-            
-            for line in process.stdout:
-                logger.info(f"[SWE-bench] {line.rstrip()}")
-            
-            process.wait()
-            
-            if process.returncode == 0:
-                marker = self.instances_dir / f"{instance_id}.cached"
-                marker.touch()
-                logger.info(f"Successfully cached instance {instance_id}")
-                return True
-            else:
-                logger.error(f"Failed to download instance {instance_id} (exit code: {process.returncode})")
+            if not issue:
+                logger.error(f"Instance {instance_id} not found in SWE-bench_Lite dataset")
                 return False
+
+            client = docker.from_env()
+            logger.info(f"Running build_instance_images for {instance_id}...")
+            build_instance_images(
+                client=client,
+                dataset=[issue],
+                max_workers=1,
+                tag="latest",
+                env_image_tag="latest"
+            )
+
+            marker = self.instances_dir / f"{instance_id}.cached"
+            marker.touch()
+            logger.info(f"Successfully built and cached instance {instance_id}")
+            return True
                 
         except Exception as e:
             logger.error(f"Error downloading instance {instance_id}: {e}")

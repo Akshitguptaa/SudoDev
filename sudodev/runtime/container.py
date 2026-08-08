@@ -42,9 +42,12 @@ class Sandbox:
             )
             logger.info(f"Sandbox started (ID: {self.container.short_id})")
             time.sleep(2)
-        except docker.errors.ImageNotFound:
+        except docker.errors.ImageNotFound as e:
             logger.error(f"Docker image '{self.image_name}' not found.")
-            raise
+            raise RuntimeError(
+                f"Docker image '{self.image_name}' is not installed in Docker. "
+                f"Please try using 'astropy__astropy-12907' or use GitHub Mode for any repository."
+            ) from e
 
     def run_command(self, cmd: str, timeout: int = 60):
         if not self.container:
