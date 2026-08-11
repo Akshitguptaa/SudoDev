@@ -504,18 +504,16 @@ Return ONLY Python code in a ```python``` block.
 
         print(f"\nVerification output:\n{output[:1500]}")
 
-        # Check if reproduction script has import errors - run framework tests as fallback
-        if 'ImportError' in output or 'ModuleNotFoundError' in output:
+        # Check if reproduction script succeeded
+        if exit_code == 0 and not extract_error_messages(output):
+            success = not ('bug' in output.lower() and 'present' in output.lower())
+        elif 'ImportError' in output or 'ModuleNotFoundError' in output:
             log_error("Reproduction script has import errors, running framework tests instead...")
             success, output = self._run_framework_tests()
         else:
-            has_errors = extract_error_messages(output)
-            success = exit_code == 0 and not has_errors
+            success = False
 
-            if exit_code == 0 and not has_errors:
-                if 'bug' in output.lower() and 'present' in output.lower():
-                    success = False
-
+        # Record in feedback loop
         self.feedback_loop.add_attempt(
             attempt_num=len(self.feedback_loop.attempts_history) + 1,
             file_path=', '.join(self.target_files),
@@ -540,10 +538,17 @@ Return ONLY Python code in a ```python``` block.
             timeout=120
         )
 
+        if exit_code == 127:  # 127 means command not found
+            log_error("Framework test runner not found, using fallback test runner...")
+            exit_code, test_output = self.sandbox.run_command(
+                'cd /testbed && if [ -f tests/runtests.py ]; then python tests/runtests.py --settings=test_sqlite queries -v 2; else python -m unittest discover; fi',
+                timeout=60
+            )
+
         print(f"\n{self.framework.capitalize()} test output:\n{test_output[:1500]}")
 
         # Check test results based on framework
-        if 'FAILED' in test_output or 'ERROR' in test_output or 'error:' in test_output.lower():
+        if exit_code != 0 or 'FAILED' in test_output or 'ERROR' in test_output or 'error:' in test_output.lower():
             log_error(f"{self.framework.capitalize()} tests failed")
             return False, test_output
         else:
