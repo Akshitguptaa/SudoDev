@@ -47,13 +47,23 @@ export default function Home() {
   const [ideLoading, setIdeLoading] = useState(false);
   const router = useRouter();
 
+  const getApiBaseUrl = () => {
+    if (process.env.NEXT_PUBLIC_API_URL && !process.env.NEXT_PUBLIC_API_URL.includes("localhost")) {
+      return process.env.NEXT_PUBLIC_API_URL;
+    }
+    if (typeof window !== 'undefined') {
+      return `http://${window.location.hostname}:8000`;
+    }
+    return 'http://localhost:8000';
+  };
+
   // Poll for agent status and logs
   useEffect(() => {
     if (view !== "hud" || !runId) return;
 
     const pollInterval = setInterval(async () => {
       try {
-        const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+        const apiBaseUrl = getApiBaseUrl();
         const statusResponse = await fetch(`${apiBaseUrl}/api/status/${runId}`);
         const data = await statusResponse.json();
 
@@ -162,7 +172,7 @@ export default function Home() {
       console.log("Sending request:", requestBody);
 
       // Call the backend API to start agent run
-      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const apiBaseUrl = getApiBaseUrl();
       const response = await fetch(`${apiBaseUrl}/api/run`, {
         method: "POST",
         headers: {
