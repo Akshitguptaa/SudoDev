@@ -1,75 +1,90 @@
 # SudoDev
 
-![Next.js](https://img.shields.io/badge/Next.js_16-black?logo=next.js) ![FastAPI](https://img.shields.io/badge/FastAPI-005571?logo=fastapi) ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white) ![AI Agent](https://img.shields.io/badge/AI_Agent-8A2BE2) ![License](https://img.shields.io/badge/License-Apache_2.0-blue)
-
-> **SudoDev** is an autonomous AI Software Engineer capable of solving complex coding tasks, refactoring code, and debugging issues. It combines a recursive **Feedback Loop** for self-correction with a **Smart Context Search** engine to operate effectively on large codebases.
+SudoDev is an autonomous AI Software Engineer capable of solving complex coding tasks, refactoring code, and debugging issues. It combines a recursive Feedback Loop for self-correction with a Smart Context Search engine and an isolated Docker runtime to operate effectively on large codebases.
 
 ---
 
 ## System Architecture
 
-The system uses a decoupled architecture with a React-based frontend and a Python agentic backend.
+The system uses a decoupled architecture with a React-based frontend, a FastAPI backend API, a Redis message broker, and Celery background worker processes.
 
 ```mermaid
 graph TD
-    User((User)) -->|HTTPS| UI["Client Layer<br/>(Next.js 16 / React 19)"]
+    User[User Browser] -->|HTTP Port 3000| UI[Client Layer - Next.js]
+    UI -->|API Requests Port 8000| API[FastAPI Gateway]
+    API -->|Enqueue Task| Redis[Redis Broker and Store]
+    Redis -->|Pop Task| Worker[Celery Worker]
+    Worker -->|Execute Agent| Agent[Improved Agent Engine]
     
-    subgraph "Server Side (FastAPI)"
-        UI -->|POST /api/run| API[API Gateway]
-        UI -->|GET /api/status| API
-        API -->|Async| BG[Background Worker]
-        BG -->|Start| Agent[("Improved Agent")]
-    end
+    Agent -->|1. Locate| Context[Context Search AST]
+    Agent -->|2. Reproduce| Repro[Reproduction Script Engine]
+    Agent -->|3. Fix| Feedback[Feedback Loop Engine]
+    Feedback -->|4. Verify| Verification[Test Runner and Pytest]
     
-    subgraph "Agent Logic"
-        Agent -->|1. Analyze| Context["Context Search (AST)"]
-        Context -->|AST Parse| FileSys
-        
-        Agent -->|2. Reproduce| Repro["Reproduction Script"]
-        Repro -->|Run| Sandbox
-        
-        Agent -->|3. Loop| Feedback{"Feedback Loop"}
-        Feedback -->|Fix| CodeGen["LLM Code Gen"]
-        CodeGen -->|Apply| Sandbox
-        
-        Feedback -->|Verify| Test[Test Runner]
-        Test -->|Result| Feedback
-    end
+    Repro -->|Run| Sandbox[Containerized Docker Sandbox]
+    Feedback -->|Apply Patch| Sandbox
+    Verification -->|Execute Tests| Sandbox
     
-    subgraph "Runtime Sandbox (Docker)"
-        Sandbox[Containerized Env]
-        FileSys[File System]
-    end
-    
-    subgraph "External Intelligence"
-        Context -->|Query| Groq["Groq API (Llama 3.3)"]
-        CodeGen -->|Prompt| Groq
-        Repro -->|Prompt| Groq
-    end
+    Context -->|Query| Groq[Groq API - Llama 3.3]
+    Repro -->|Prompt| Groq
+    Feedback -->|Prompt| Groq
 ```
 
 ### Key Design Decisions
--   **Recursive Feedback Loop**: The agent doesn't just guess; it writes code, runs it, captures errors, and self-corrects iteratively (up to 3 attempts).
--   **Smart Context Search**: Instead of relying solely on vector databases, SudoDev uses AST (Abstract Syntax Tree) parsing combined with LLM-based relevance scoring to identify critical code sections without overhead.
--   **Sandboxed Execution**: Every agent run happens inside an isolated Docker container, ensuring safety and reproducibility.
+- **Async Task Queue Architecture**: Decoupled task queue using Redis and Celery ensures long-running agent jobs execute asynchronously without HTTP gateway timeouts.
+- **Recursive Feedback Loop**: The agent writes code, runs it inside the container, captures error tracebacks, and self-corrects iteratively across multiple attempts.
+- **Smart Context Search**: Uses AST (Abstract Syntax Tree) parsing combined with LLM-based relevance scoring to extract critical code sections from large files without vector database overhead.
+- **Sandboxed Execution & State Reset**: Every agent run happens inside an isolated Docker container with automated working tree resets (`git reset --hard HEAD && git clean -fd`) to prevent cross-run state pollution.
+
+---
 
 ## Key Features
 
--   **Dual Mode Operation**:
-    -   **SWE-bench Mode**: Solves standard benchmark issues for evaluation.
-    -   **GitHub Mode**: Connects to any public repository to fix reported issues.
--   **Deep Debugging**: Auto-generates reproduction scripts to confirm bugs before fixing them.
--   **Context-Aware**: Intelligently extracts only relevant classes and functions from large files to fit within LLM context windows.
--   **Live Observation**: Real-time streaming of logs, terminal outputs, and agent thoughts to the UI.
+- **Dual Mode Operation**:
+  - **SWE-bench Mode**: Evaluates against benchmark repository issues.
+  - **GitHub Mode**: Connects to any public repository to resolve reported issues.
+- **Deep Debugging**: Auto-generates reproduction scripts to confirm bugs before writing patches.
+- **Context-Aware Extraction**: Intelligently extracts relevant classes and functions from large files to fit LLM context limits.
+- **Live HUD Observation**: Real-time streaming of logs, terminal outputs, and execution steps to the user interface.
+
+---
 
 ## Tech Stack
 
--   **Frontend**: Next.js 16 (App Router), React 19, Tailwind CSS
--   **Backend API**: Python, FastAPI
--   **AI Model**: Groq (Llama 3.3)
--   **Code Analysis**: Python AST
--   **Runtime**: Docker
--   **Styling**: Tailwind CSS 
+- **Frontend**: Next.js (App Router), React, Tailwind CSS
+- **Backend API**: Python, FastAPI
+- **Task Queue & Broker**: Celery, Redis
+- **AI Models**: Groq (Llama 3.3 70B, Llama 3.1 8B, Mixtral 8x7b)
+- **Code Analysis**: Python AST
+- **Containerization**: Docker, Docker Compose
+
+---
+
+## Getting Started
+
+### Environment Setup
+
+Create a `.env` file in the root directory:
+
+```env
+GROQ_API_KEY=your_groq_api_key_here
+REDIS_URL=redis://redis:6379/0
+```
+
+### Running with Docker Compose
+
+To start all services (Frontend, Backend, Celery Worker, Redis):
+
+```bash
+docker compose up --build -d
+```
+
+The application will be accessible at:
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:8000`
+- API Documentation: `http://localhost:8000/docs`
+
+---
 
 ## TO-DO
 
@@ -81,9 +96,6 @@ graph TD
 - [ ] IDE-integration
 - [ ] Auto PRs
 
-## Contributing
-Contributions are welcome! Please feel free to submit a Pull Request.
-
 ## License
-Apache-2.0 License. See [LICENSE](LICENSE) for more information.1
 
+Apache-2.0 License. See [LICENSE](LICENSE) for more information.
