@@ -87,6 +87,15 @@ CMD ["/bin/bash"]
             traceback.print_exc()
             return False
     
+    def reset_clean_state(self, preserve_repro: bool = False):
+        """Reset repository inside container to a 100% clean initial git state"""
+        if self.container:
+            logger.info("Resetting sandbox repository to clean git state...")
+            if preserve_repro:
+                self.run_command("git reset --hard HEAD && git clean -fd -e reproduce_issue.py")
+            else:
+                self.run_command("git reset --hard HEAD && git clean -fdx && rm -f reproduce_issue.py")
+
     def start(self):
         """Start the container"""
         try:
@@ -109,6 +118,7 @@ CMD ["/bin/bash"]
             )
             logger.info(f"Container started (ID: {self.container.short_id})")
             time.sleep(2)
+            self.reset_clean_state()
             return True
             
         except Exception as e:

@@ -157,38 +157,47 @@ class ImprovedAgent:
         log_step("REPRODUCE", "Generating reproduction script...")
 
         file_list = self.file_tree_cache or self._get_file_tree(max_files=150)
+        previous_attempts = []
 
-        prompt = build_improved_reproduce_prompt(
-            issue_desc=self.issue['problem_statement'],
-            repo_info=file_list[:1000],
-            instance_id=self.instance_id if self.is_swebench else None
-        )
-        response = self.llm.get_completion(SYSTEM_PROMPT, prompt, temperature=0.3)
-        code = extract_python_code(response)
+        for attempt in range(1, 4):
+            log_step("REPRODUCE", f"Attempt {attempt}/3 to generate reproduction script...")
 
-        is_valid, error = validate_python_code(code)
-        if not is_valid:
-            log_error(f"Generated code has syntax errors: {error}")
-            return False
-        
-        self.sandbox.write_file(self.repro_script, code)
-        log_success(f"Wrote {self.repro_script}")
+            prompt = build_improved_reproduce_prompt(
+                issue_desc=self.issue['problem_statement'],
+                repo_info=file_list[:1000],
+                instance_id=self.instance_id if self.is_swebench else None
+            )
 
-        exit_code, output = self.sandbox.run_command(f"python {self.repro_script}", timeout=30)
-        print(f"\nReproduction output:\n{output[:1500]}")
+            if previous_attempts:
+                prompt += "\n\nPrevious script attempts failed to demonstrate the bug:\n"
+                for prev in previous_attempts:
+                    prompt += f"- Attempt output:\n{prev['output'][:300]}\n"
+                prompt += "\nCRITICAL: The script MUST raise an AssertionError, Exception, or fail with a non-zero exit code when the bug is present! Add strict assertions."
 
-        if exit_code != 0:
-            if 'ImportError' in output or 'ModuleNotFoundError' in output:
+            response = self.llm.get_completion(SYSTEM_PROMPT, prompt, temperature=0.3)
+            code = extract_python_code(response)
+
+            is_valid, error = validate_python_code(code)
+            if not is_valid:
+                log_error(f"Attempt {attempt}: Generated code has syntax errors: {error}")
+                previous_attempts.append({"code": code, "output": f"Syntax error: {error}"})
+                continue
+
+            self.sandbox.write_file(self.repro_script, code)
+            log_success(f"Wrote {self.repro_script}")
+
+            exit_code, output = self.sandbox.run_command(f"python {self.repro_script}", timeout=30)
+            print(f"\nReproduction output (Attempt {attempt}):\n{output[:1500]}")
+
+            if exit_code != 0 and ('ImportError' in output or 'ModuleNotFoundError' in output):
                 log_error("Reproduction script has import errors, retrying...")
-                return self._reproduce_bug_retry(file_list)
+                if self._reproduce_bug_retry(file_list):
+                    return True
+                previous_attempts.append({"code": code, "output": output})
+                continue
 
-            log_success("Bug reproduced successfully")
-            self.repro_output = output
-            return True
-        else:
-            errors = extract_error_messages(output)
-            if errors:
-                log_success("Bug confirmed from output")
+            if exit_code != 0 or 'Error' in output or 'Traceback' in output or 'Exception' in output:
+                log_success("Bug reproduced successfully ✓")
                 self.repro_output = output
                 return True
 
@@ -197,8 +206,13 @@ class ImprovedAgent:
                 self.repro_output = output
                 return True
 
-            log_error("Could not reproduce the bug")
-            return False
+            log_error(f"Attempt {attempt}: Script exited cleanly without demonstrating the bug.")
+            previous_attempts.append({"code": code, "output": output})
+
+        # Fallback: if script generation fails after 3 attempts, proceed using issue statement as context
+        log_error("Could not generate a failing reproduction script after 3 attempts. Proceeding with issue description...")
+        self.repro_output = f"Problem Statement:\n{self.issue['problem_statement']}"
+        return True
 
     def _reproduce_bug_retry(self, file_list: str):
         log_step("REPRODUCE", "Retrying reproduction with stricter constraints...")
@@ -331,6 +345,10 @@ Return ONLY Python code in a ```python``` block.
         for attempt in range(1, self.feedback_loop.max_attempts + 1):
             log_step("FIX", f"Attempt {attempt}/{self.feedback_loop.max_attempts}")
             
+            # Ensure sandbox repository is reset to clean state before each attempt while preserving reproduce_issue.py
+            if hasattr(self.sandbox, 'reset_clean_state'):
+                self.sandbox.reset_clean_state(preserve_repro=True)
+
             fixed_any = False
             for filepath in self.target_files:
                 if self._try_fix_file(filepath, attempt):
@@ -348,6 +366,8 @@ Return ONLY Python code in a ```python``` block.
                 return True
             else:
                 log_error(f"Attempt {attempt} failed verification")
+                if hasattr(self.sandbox, 'reset_clean_state'):
+                    self.sandbox.reset_clean_state(preserve_repro=True)
         
         log_error(f"All {self.feedback_loop.max_attempts} attempts exhausted")
         return False

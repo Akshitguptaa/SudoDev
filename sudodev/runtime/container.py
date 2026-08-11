@@ -30,6 +30,15 @@ class Sandbox:
             logger.error(f"Error searching for image: {e}")
             return f"sweb.eval.x86_64.{instance_id}"
 
+    def reset_clean_state(self, preserve_repro: bool = False):
+        """Reset repository inside container to a 100% clean initial git state"""
+        if self.container:
+            logger.info("Resetting sandbox repository to clean git state...")
+            if preserve_repro:
+                self.run_command("git reset --hard HEAD && git clean -fd -e reproduce_issue.py")
+            else:
+                self.run_command("git reset --hard HEAD && git clean -fdx && rm -f reproduce_issue.py")
+
     def start(self):
         try:
             logger.info(f"Attempting to start sandbox for {self.image_name}...")
@@ -42,6 +51,7 @@ class Sandbox:
             )
             logger.info(f"Sandbox started (ID: {self.container.short_id})")
             time.sleep(2)
+            self.reset_clean_state()
         except docker.errors.ImageNotFound as e:
             logger.error(f"Docker image '{self.image_name}' not found.")
             raise RuntimeError(
