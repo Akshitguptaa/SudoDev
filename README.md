@@ -1,88 +1,136 @@
 # SudoDev
 
-SudoDev is an autonomous AI Software Engineer capable of solving complex coding tasks, refactoring code, and debugging issues. It combines a recursive Feedback Loop for self-correction with a Smart Context Search engine and an isolated Docker runtime to operate effectively on large codebases.
+SudoDev is an autonomous AI software engineer capable of resolving real-world GitHub issues and SWE-bench benchmark tasks. It combines AST-guided context search, automated reproduction script generation, iterative feedback-driven patching, and sandboxed Docker container execution.
+
+Live Application: [https://sudodev-ai.duckdns.org](https://sudodev-ai.duckdns.org)
+API Documentation: [https://sudodev-ai.duckdns.org/docs](https://sudodev-ai.duckdns.org/docs)
 
 ---
 
 ## System Architecture
 
-The system uses a decoupled architecture with a React-based frontend, a FastAPI backend API, a Redis message broker, and Celery background worker processes.
+The application uses an asynchronous, decoupled architecture to handle long-running agent workflows without connection timeouts.
 
 ```mermaid
 graph TD
-    User[User Browser] -->|HTTP Port 3000| UI[Client Layer - Next.js]
-    UI -->|API Requests Port 8000| API[FastAPI Gateway]
-    API -->|Enqueue Task| Redis[Redis Broker and Store]
+    User[Client Browser] -->|HTTPS| Nginx[Nginx Reverse Proxy]
+    Nginx -->|Port 3000| UI[Frontend - Next.js]
+    Nginx -->|Port 8000 /api| API[FastAPI Gateway]
+    
+    API -->|Enqueue Task| Redis[(Redis Broker)]
     Redis -->|Pop Task| Worker[Celery Worker]
-    Worker -->|Execute Agent| Agent[Improved Agent Engine]
     
-    Agent -->|1. Locate| Context[Context Search AST]
-    Agent -->|2. Reproduce| Repro[Reproduction Script Engine]
-    Agent -->|3. Fix| Feedback[Feedback Loop Engine]
-    Feedback -->|4. Verify| Verification[Test Runner and Pytest]
+    Worker -->|Execute| Agent[Agent Engine]
+    Agent -->|1. Locate Context| Context[AST Parser]
+    Agent -->|2. Reproduce Bug| Repro[Reproduction Engine]
+    Agent -->|3. Generate Patch| Patch[Feedback Loop Engine]
+    Agent -->|4. Verify Fix| Verify[Test Runner]
     
-    Repro -->|Run| Sandbox[Containerized Docker Sandbox]
-    Feedback -->|Apply Patch| Sandbox
-    Verification -->|Execute Tests| Sandbox
-    
-    Context -->|Query| Groq[Groq API - Llama 3.3]
-    Repro -->|Prompt| Groq
-    Feedback -->|Prompt| Groq
+    Context -->|Inference| Groq[Groq API - Llama 3.3]
+    Repro -->|Run Script| Sandbox[Docker Sandbox]
+    Patch -->|Apply Diff| Sandbox
+    Verify -->|Run Pytest| Sandbox
 ```
 
-### Key Design Decisions
-- **Async Task Queue Architecture**: Decoupled task queue using Redis and Celery ensures long-running agent jobs execute asynchronously without HTTP gateway timeouts.
-- **Recursive Feedback Loop**: The agent writes code, runs it inside the container, captures error tracebacks, and self-corrects iteratively across multiple attempts.
-- **Smart Context Search**: Uses AST (Abstract Syntax Tree) parsing combined with LLM-based relevance scoring to extract critical code sections from large files without vector database overhead.
-- **Sandboxed Execution & State Reset**: Every agent run happens inside an isolated Docker container with automated working tree resets (`git reset --hard HEAD && git clean -fd`) to prevent cross-run state pollution.
+### Architecture Highlights
+
+- **Decoupled Task Execution**: The FastAPI gateway offloads execution tasks to a Redis queue and returns an immediate task ID. Celery worker processes handle container lifecycles and LLM calls independently.
+- **AST-Based Context Localization**: Extracts targeted classes and function definitions via Python's Abstract Syntax Tree parser, minimizing token usage without requiring vector database indexing.
+- **Recursive Feedback Loop**: Iteratively generates patches, applies changes inside an isolated container, captures test and traceback output, and refines fixes across multiple attempts.
+- **Deterministic Sandboxing**: Executes runs in isolated Docker containers with automated working tree resets (`git checkout . && git clean -fd`) to prevent cross-task state contamination.
 
 ---
 
 ## Key Features
 
-- **Dual Mode Operation**:
-  - **SWE-bench Mode**: Evaluates against benchmark repository issues.
-  - **GitHub Mode**: Connects to any public repository to resolve reported issues.
-- **Deep Debugging**: Auto-generates reproduction scripts to confirm bugs before writing patches.
-- **Context-Aware Extraction**: Intelligently extracts relevant classes and functions from large files to fit LLM context limits.
-- **Live HUD Observation**: Real-time streaming of logs, terminal outputs, and execution steps to the user interface.
+- **Dual-Mode Operation**:
+  - **GitHub Mode**: Clones public GitHub repositories, analyzes reported issues, generates reproduction scripts, and produces validated pull request patches.
+  - **SWE-bench Mode**: Evaluates performance against standardized benchmark datasets.
+- **Automated Bug Reproduction**: Synthesizes standalone reproduction test scripts to confirm issue presence prior to patching.
+- **Live HUD Monitoring**: Real-time status polling for execution stages, container logs, terminal outputs, and generated git diffs.
+- **Lightweight Inference**: Powered by Groq-hosted open-weights models (Llama 3.3 70B, Llama 3.1 8B, Mixtral 8x7B) for low latency.
 
 ---
 
 ## Tech Stack
 
-- **Frontend**: Next.js (App Router), React, Tailwind CSS
-- **Backend API**: Python, FastAPI
+- **Frontend**: Next.js 14 (App Router), React, Tailwind CSS
+- **Backend**: FastAPI, Uvicorn, Python 3.11
 - **Task Queue & Broker**: Celery, Redis
-- **AI Models**: Groq (Llama 3.3 70B, Llama 3.1 8B, Mixtral 8x7b)
-- **Code Analysis**: Python AST
-- **Containerization**: Docker, Docker Compose
+- **LLM Provider**: Groq Cloud SDK (Llama 3.3 70B Versatile)
+- **Runtime & Sandboxing**: Docker, Docker Compose, Docker SDK for Python
+- **Reverse Proxy & SSL**: Nginx, Let's Encrypt (Certbot)
+- **Hosting**: AWS EC2
 
 ---
 
-## Getting Started
+## API Endpoints
 
-### Environment Setup
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/run` | Dispatches an issue resolution task. Returns `task_id`. |
+| `GET` | `/api/status/{task_id}` | Retrieves execution state, stage progression, logs, and final diff. |
+| `GET` | `/docs` | Interactive Swagger UI API documentation. |
+| `GET` | `/health` | Service health check endpoint. |
 
-Create a `.env` file in the root directory:
+### Example Run Payload
+
+```json
+{
+  "repo_url": "https://github.com/pallets/flask",
+  "issue_text": "Request context is not preserved during error handling in nested blueprints",
+  "mode": "github"
+}
+```
+
+---
+
+## Local Development
+
+### Prerequisites
+
+- Docker and Docker Compose
+- Groq API Key
+
+### Configuration
+
+Create a `.env` file in the project root:
 
 ```env
 GROQ_API_KEY=your_groq_api_key_here
 REDIS_URL=redis://redis:6379/0
+NEXT_PUBLIC_API_URL=http://localhost:8000
 ```
 
 ### Running with Docker Compose
 
-To start all services (Frontend, Backend, Celery Worker, Redis):
+Start all services (frontend, backend, celery worker, redis):
 
 ```bash
 docker compose up --build -d
 ```
 
-The application will be accessible at:
+Service URLs:
 - Frontend: `http://localhost:3000`
 - Backend API: `http://localhost:8000`
 - API Documentation: `http://localhost:8000/docs`
+
+---
+
+## Production Deployment
+
+The production setup runs on an AWS EC2 instance using Docker Compose behind an Nginx reverse proxy with SSL certificates managed by Certbot.
+
+1. Clone the repository and configure `.env` with production keys and domain.
+2. Launch containers:
+   ```bash
+   docker compose up --build -d
+   ```
+3. Configure Nginx to forward root traffic to `localhost:3000` and `/api`, `/docs`, `/openapi.json` to `localhost:8000`.
+4. Provision SSL with Certbot:
+   ```bash
+   sudo certbot --nginx -d sudodev-ai.duckdns.org
+   ```
 
 ---
 
@@ -98,4 +146,4 @@ The application will be accessible at:
 
 ## License
 
-Apache-2.0 License. See [LICENSE](LICENSE) for more information.
+Apache-2.0 License. See [LICENSE](LICENSE) for details.
